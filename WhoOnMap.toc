@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: WhoOnMap
+## Notes: Shift-right-click a zone on the world map to find players there.
+## Author: proevilz
+## Version: 1.0.0
+## OptionalDeps: OpenMap
+## IconTexture: Interface\AddOns\WhoOnMap\media\icon
+## Category: Map
+
+WhoOnMap.lua
