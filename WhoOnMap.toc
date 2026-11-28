@@ -1,8 +1,9 @@
 ## Interface: 16001
 ## Title: WhoOnMap
-## Notes: Shift-right-click a zone on the world map to find players there.
+## Notes: Search for players in a zone with a customizable map shortcut.
 ## Author: proevilz
 ## Version: 1.0.0
+## SavedVariablesPerCharacter: WhoOnMapBinding
 ## OptionalDeps: OpenMap
 ## IconTexture: Interface\AddOns\WhoOnMap\media\icon
 ## Category: Map

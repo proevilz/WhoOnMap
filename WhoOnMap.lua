@@ -1,5 +1,128 @@
+local buttons = {
+    left = "LeftButton", right = "RightButton", middle = "MiddleButton",
+    button4 = "Button4", button5 = "Button5",
+}
+local defaultBinding = "shift right"
+local mouseButton = buttons.right
+local modifiers = { shift = true }
+local refreshButton, shortcutLabel
+
+local function ParseBinding(input)
+    local keys, buttonName = {}, nil
+    for token in input:gmatch("%S+") do
+        if buttons[token] and not buttonName then
+            buttonName = token
+        elseif (token == "shift" or token == "alt" or token == "ctrl") and not keys[token] then
+            keys[token] = true
+        else
+            return
+        end
+    end
+    if buttonName and next(keys) then return keys, buttons[buttonName] end
+end
+
 local function SearchModifierDown()
-    return IsShiftKeyDown() and not IsAltKeyDown() and not IsControlKeyDown()
+    return (not not IsShiftKeyDown()) == (modifiers.shift == true)
+        and (not not IsAltKeyDown()) == (modifiers.alt == true)
+        and (not not IsControlKeyDown()) == (modifiers.ctrl == true)
+end
+
+local buttonLabels = {
+    LeftButton = "Left click", RightButton = "Right click", MiddleButton = "Middle click",
+    Button4 = "Mouse button 4", Button5 = "Mouse button 5",
+}
+
+local function RefreshLabel()
+    if not shortcutLabel then return end
+    local parts = {}
+    if modifiers.ctrl then parts[#parts + 1] = "Ctrl" end
+    if modifiers.alt then parts[#parts + 1] = "Alt" end
+    if modifiers.shift then parts[#parts + 1] = "Shift" end
+    parts[#parts + 1] = buttonLabels[mouseButton]
+    shortcutLabel:SetText("Current shortcut: " .. table.concat(parts, " + "))
+end
+
+local function ApplyBinding(input)
+    local keys, button = ParseBinding(input)
+    if not keys then return false end
+    if InCombatLockdown() then
+        UIErrorsFrame:AddMessage("WhoOnMap: Change the shortcut after combat.", 1, 0.8, 0.3)
+        return false
+    end
+    modifiers, mouseButton, WhoOnMapBinding = keys, button, input
+    if refreshButton then refreshButton() end
+    RefreshLabel()
+    return true
+end
+
+local function RegisterSettings()
+    local panel = CreateFrame("Frame")
+    panel:Hide()
+    local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -16)
+    title:SetText("WhoOnMap")
+
+    shortcutLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    shortcutLabel:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -20)
+    RefreshLabel()
+
+    local hint = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    hint:SetPoint("TOPLEFT", shortcutLabel, "BOTTOMLEFT", 0, -12)
+    hint:SetText("Hold Shift, Ctrl, Alt, or a combination, then click Set shortcut with your preferred mouse button.")
+
+    local capture = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    capture:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -12)
+    capture:SetSize(120, 24)
+    capture:SetText("Set shortcut")
+    capture:RegisterForClicks("AnyUp")
+    capture:SetScript("OnClick", function(_, clicked)
+        local parts = {}
+        if IsControlKeyDown() then parts[#parts + 1] = "ctrl" end
+        if IsAltKeyDown() then parts[#parts + 1] = "alt" end
+        if IsShiftKeyDown() then parts[#parts + 1] = "shift" end
+        if #parts == 0 then
+            UIErrorsFrame:AddMessage("Hold Shift, Ctrl, or Alt while clicking Set shortcut.", 1, 0.8, 0.3)
+            return
+        end
+        for token, button in pairs(buttons) do
+            if button == clicked then
+                parts[#parts + 1] = token
+                ApplyBinding(table.concat(parts, " "))
+                return
+            end
+        end
+    end)
+
+    local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    reset:SetPoint("LEFT", capture, "RIGHT", 8, 0)
+    reset:SetSize(120, 24)
+    reset:SetText("Restore default")
+    reset:SetScript("OnClick", function() ApplyBinding(defaultBinding) end)
+    Settings.RegisterAddOnCategory(Settings.RegisterCanvasLayoutCategory(panel, "WhoOnMap"))
+end
+
+EventUtil.ContinueOnAddOnLoaded("WhoOnMap", function()
+    local saved = type(WhoOnMapBinding) == "string" and WhoOnMapBinding or defaultBinding
+    modifiers, mouseButton = ParseBinding(saved)
+    if not modifiers then
+        saved = defaultBinding
+        modifiers, mouseButton = ParseBinding(saved)
+    end
+    WhoOnMapBinding = saved
+    RegisterSettings()
+    if refreshButton and not InCombatLockdown() then refreshButton() end
+end)
+
+SLASH_WHOONMAP1 = "/whoonmap"
+SlashCmdList.WHOONMAP = function(input)
+    input = input:lower():match("^%s*(.-)%s*$")
+    if input == "reset" then input = defaultBinding end
+    if not ParseBinding(input) then
+        print("WhoOnMap shortcut: " .. (WhoOnMapBinding or defaultBinding))
+        print("Open Settings > AddOns > WhoOnMap, or use /whoonmap ctrl middle. Use /whoonmap reset for the default.")
+        return
+    end
+    if ApplyBinding(input) then print("WhoOnMap shortcut: " .. input) end
 end
 
 local originalStrata
@@ -44,7 +167,7 @@ local function ZoneUnderCursor()
 end
 
 local function SearchZone(_, button)
-    if button ~= "RightButton" or not SearchModifierDown() then return end
+    if button ~= mouseButton or not SearchModifierDown() then return end
 
     local zone = ZoneUnderCursor()
     if not zone or zone.mapType ~= Enum.UIMapType.Zone or not zone.name or zone.name == "" then
@@ -86,13 +209,10 @@ EventUtil.ContinueOnAddOnLoaded("Blizzard_GroupFinder_VanillaStyle", function()
 end)
 
 EventUtil.ContinueOnAddOnLoaded("Blizzard_WorldMap", function()
-    -- Give SendWho a physical button click. Only the right button belongs to
-    -- this shortcut. Let left clicks reach the canvas and pins even with Shift.
     local canvas = WorldMapFrame.ScrollContainer
     local button = CreateFrame("Button", nil, canvas)
     button:Hide()
     button:SetAllPoints(canvas)
-    button:RegisterForClicks("RightButtonUp")
     button:SetMouseMotionEnabled(false)
     button:SetScript("OnClick", SearchZone)
 
@@ -100,7 +220,16 @@ EventUtil.ContinueOnAddOnLoaded("Blizzard_WorldMap", function()
         button:SetShown(canvas:IsVisible() and SearchModifierDown())
     end
     local function EnableShortcut()
-        button:SetPassThroughButtons("LeftButton", "MiddleButton", "Button4", "Button5")
+        refreshButton = function()
+            local pass = {}
+            for _, name in pairs(buttons) do
+                if name ~= mouseButton then pass[#pass + 1] = name end
+            end
+            button:RegisterForClicks(mouseButton .. "Up")
+            button:SetPassThroughButtons(unpack(pass))
+            UpdateShortcut()
+        end
+        refreshButton()
         button:UnregisterEvent("PLAYER_REGEN_ENABLED")
         button:RegisterEvent("MODIFIER_STATE_CHANGED")
         button:SetScript("OnEvent", UpdateShortcut)

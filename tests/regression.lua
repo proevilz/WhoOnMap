@@ -1,4 +1,6 @@
 -- Offline coverage of the map shortcut, panel lifecycle and native API boundary.
+unpack = unpack or table.unpack
+SlashCmdList = {}
 local callbacks, shortcut = {}, nil
 local alt, shift, ctrl, combat = false, false, false, true
 function IsShiftKeyDown() return shift end
@@ -10,13 +12,43 @@ EventUtil = { ContinueOnAddOnLoaded = function(name, fn) callbacks[name] = fn en
 local canvas = { IsVisible = function() return true end,
     HookScript = function(self, script, fn) self[script] = fn end }
 WorldMapFrame = { ScrollContainer = canvas }
+local controls, panel
+local function Widget()
+    return {
+        Hide = function() end, SetPoint = function() end, SetSize = function() end,
+        SetText = function(self, text) self.text = text end,
+        RegisterForClicks = function(_, event) assert(event == "AnyUp") end,
+        SetScript = function(self, event, handler) self[event] = handler end,
+    }
+end
+Settings = {
+    RegisterCanvasLayoutCategory = function(frame, name)
+        assert(frame == panel and name == "WhoOnMap")
+        return frame
+    end,
+    RegisterAddOnCategory = function(frame) assert(frame == panel) end,
+}
 function CreateFrame(kind, _, parent)
+    if kind == "Frame" then
+        panel, controls = Widget(), {}
+        function panel:CreateFontString()
+            local label = Widget()
+            table.insert(controls, label)
+            return label
+        end
+        return panel
+    end
+    if parent == panel then
+        local control = Widget()
+        table.insert(controls, control)
+        return control
+    end
     assert(kind == "Button" and parent == canvas)
     shortcut = {
         Hide = function(self) self.shown = false end,
         SetShown = function(self, value) self.shown = value end,
         SetAllPoints = function(_, frame) assert(frame == canvas) end,
-        RegisterForClicks = function(_, click) assert(click == "RightButtonUp") end,
+        RegisterForClicks = function(self, click) self.click = click end,
         SetMouseMotionEnabled = function(_, on) assert(not on) end,
         SetScript = function(self, script, fn) self[script] = fn end,
         SetPassThroughButtons = function(self, ...)
@@ -83,6 +115,7 @@ function PanelTemplates_SetTab(panel, tab) panel.selectedTab = tab end
 function LFGParentFrameTab3_OnClick() LFGWhoListFrame.shown = true end
 
 dofile("WhoOnMap.lua")
+callbacks.WhoOnMap()
 callbacks.Blizzard_WorldMap()
 assert(not shortcut.shown and shortcut.PLAYER_REGEN_ENABLED)
 combat = false
@@ -92,6 +125,7 @@ assert(shortcut.MODIFIER_STATE_CHANGED and not shortcut.PLAYER_REGEN_ENABLED)
 local function click(button)
     shortcut:OnEvent("MODIFIER_STATE_CHANGED")
     if shortcut.shown and not shortcut.passes[button] then
+        assert(shortcut.click == button .. "Up")
         inClick = true
         shortcut:OnClick(button)
         inClick = false
@@ -149,3 +183,41 @@ assert(LFGParentFrame.strata == "MEDIUM")
 LFGParentFrame.shown = false
 assert(click("RightButton") and #queries == 4 and loads == 1)
 print("PASS: pin and navigation clicks pass through; Shift-right-click submits one zone query and opens Who alongside the map.")
+
+SlashCmdList.WHOONMAP("ctrl alt middle")
+assert(WhoOnMapBinding == "ctrl alt middle" and not click("RightButton"))
+shift, ctrl, alt = false, true, true
+assert(click("MiddleButton") and not click("LeftButton") and not click("RightButton"))
+alt = false
+assert(not click("MiddleButton"))
+SlashCmdList.WHOONMAP("ctrl invalid")
+assert(WhoOnMapBinding == "ctrl alt middle")
+combat = true
+SlashCmdList.WHOONMAP("alt left")
+assert(WhoOnMapBinding == "ctrl alt middle")
+combat = false
+WhoOnMapBinding = "ctrl button4"
+callbacks.WhoOnMap()
+assert(click("Button4") and not click("MiddleButton"))
+SlashCmdList.WHOONMAP("reset")
+shift, ctrl = true, false
+assert(click("RightButton") and not click("Button4"))
+print("PASS: custom bindings, exact modifiers, pass-through, saved settings and reset.")
+
+local label, capture, reset = controls[2], controls[4], controls[5]
+shift, alt = false, true
+capture:OnClick("Button5")
+assert(WhoOnMapBinding == "alt button5" and click("Button5"))
+assert(label.text == "Current shortcut: Alt + Mouse button 5")
+alt = false
+capture:OnClick("RightButton")
+assert(WhoOnMapBinding == "alt button5")
+combat = true
+reset:OnClick()
+assert(WhoOnMapBinding == "alt button5")
+combat = false
+reset:OnClick()
+assert(WhoOnMapBinding == "shift right")
+SlashCmdList.WHOONMAP("ctrl left")
+assert(label.text == "Current shortcut: Ctrl + Left click")
+print("PASS: AddOns settings capture, live map binding, reset, combat and command sync.")
